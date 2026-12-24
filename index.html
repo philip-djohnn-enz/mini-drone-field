@@ -50,7 +50,8 @@ grid-template:"info info" auto "stop stop" auto "lever pad" minmax(0,1fr) "turn 
 #ring{position:absolute;left:50%;top:50%;width:min(56%,38vh,220px);aspect-ratio:1;transform:translate(-50%,-50%);border:3px solid var(--paper);border-radius:50%}
 #ring:before{content:"";position:absolute;inset:36%;border:2px solid var(--paper);border-radius:50%;opacity:.6}
 #dot{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;border-radius:50%;background:var(--sun)}
-#turn{grid-area:turn;display:grid;grid-template-columns:1fr 1fr;gap:12px}#turn button{min-height:60px;touch-action:none;background:#1f6a76;color:var(--paper)}#turn .down{background:var(--sun);color:var(--ink)}
+#mark{position:absolute;inset:-3px}#mark:before{content:"";position:absolute;left:50%;top:-9px;width:12px;height:18px;margin-left:-6px;border-radius:6px;background:var(--paper)}#mark.on:before{background:var(--sun)}
+#turn{grid-area:turn;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}#turn button{min-height:60px;padding:8px 6px;touch-action:none;background:#1f6a76;color:var(--paper)}#turn .down{background:var(--sun);color:var(--ink)}
 #acts{grid-area:acts;display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px}#acts button{padding:8px 6px;font-size:15px}
 #rcam,#rback{display:none}
 /* phone flying by itself: glass panel over the world */
@@ -99,8 +100,8 @@ grid-template:"info info" auto "stop stop" auto "lever pad" minmax(0,1fr) "turn 
  <div id="rinfo"><div class="chip" id="rchip" role="status"><i></i><span id="rchipt">Looking for your computer</span></div><div id="rnums"></div></div>
  <button id="rstop" class="stop">STOP motors</button>
  <div id="lever" role="slider" tabindex="0" aria-label="Height" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="fill"></div><span>Height</span><div id="knob">0</div></div>
- <div id="pad" role="button" tabindex="0" aria-label="Hold to steer"><p id="padt">Hold here and tilt</p><div id="ring"><div id="dot"></div></div><small id="pads">Let go and the drone levels</small></div>
- <div id="turn"><button id="tl">Turn left</button><button id="tr">Turn right</button></div>
+ <div id="pad" role="button" tabindex="0" aria-label="Hold to steer"><p id="padt">Hold here and tilt</p><div id="ring"><div id="mark"></div><div id="dot"></div></div><small id="pads">Let go and the drone levels</small></div>
+ <div id="turn"><button id="tl">Turn left</button><button id="tw" aria-pressed="true">Twist on</button><button id="tr">Turn right</button></div>
  <div id="acts"><button id="rgo" class="go">Take off</button><button id="rlevel">Set level</button><button id="rreset">Back to pad</button></div>
 </div>
 
@@ -200,7 +201,7 @@ const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
 
 /* ---------- controls on this device ---------- */
 const local={p:0,r:0,y:0,on:false},keys={};
-let wantH=0,hn=0,cn=0,lastC='',leverAt=0,tele=null;
+let btnY=0,wantH=0,hn=0,cn=0,lastC='',leverAt=0,tele=null;
 const act=c=>{if(view==='rem'){cn++;lastC=c;if(c==='stop'||c==='reset')showLever(0)}else cmd(c)};
 addEventListener('keydown',e=>{if(view!=='scr'||e.ctrlKey||e.metaKey||e.altKey||/SELECT|INPUT/.test(e.target.tagName))return;const k=e.key.toLowerCase();
  if(e.key.startsWith('Arrow')||'wasd'.includes(k)){keys[k]=1;e.preventDefault()}
@@ -222,33 +223,40 @@ function setLever(v){showLever(v);hn++;leverAt=performance.now();if(view==='solo
  L.addEventListener('pointerdown',e=>{id=e.pointerId;L.setPointerCapture(id);mv(e)});L.addEventListener('pointermove',e=>{if(e.pointerId===id)mv(e)});
  for(const t of['pointerup','pointercancel'])L.addEventListener(t,e=>{if(e.pointerId===id)id=null});
  L.addEventListener('keydown',e=>{const d={ArrowUp:.03,ArrowDown:-.03}[e.key];if(d){e.preventDefault();setLever(wantH+d)}})}
-for(const[i,v]of[['tl',-1],['tr',1]]){const b=$(i),off=()=>{b.classList.remove('down');if(local.y===v)local.y=0};
- b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);local.y=v;b.classList.add('down')});for(const t of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,off)}
+for(const[i,v]of[['tl',-1],['tr',1]]){const b=$(i),off=()=>{b.classList.remove('down');if(btnY===v)btnY=0};
+ b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);btnY=v;b.classList.add('down')});for(const t of['pointerup','pointercancel','lostpointercapture'])b.addEventListener(t,off)}
 addEventListener('contextmenu',e=>{if(view!=='scr')e.preventDefault()});
 
 /* tilt: "up" as seen by the phone, turned into the frame of its screen, measured from the level pose */
-let up=null,level=null,ang=0,tiltAt=0,padId=null,p0=null,drag=[0,0];
+let up=null,level=null,rot=null,rot0=null,twistOn=store.get('drone.twist')!=='off',ang=0,tiltAt=0,padId=null,p0=null,drag=[0,0];
 const D=Math.PI/180;
 function onTilt(e){if(e.beta==null||e.gamma==null)return;const b=e.beta*D,g=e.gamma*D,ux=-Math.cos(b)*Math.sin(g),uy=Math.sin(b),uz=Math.cos(b)*Math.cos(g);
  const a=(screen.orientation?.angle??window.orientation??0)*D;if(a!==ang){ang=a;level=null}
+ if(e.alpha!=null){const l=e.alpha*D,A=Math.cos(l),B=Math.sin(l),C=Math.cos(b),E=Math.sin(b),F=Math.cos(g),H=Math.sin(g);rot=[[A*F-B*E*H,-B*C,A*H+B*E*F],[B*F+A*E*H,A*C,B*H-A*E*F]]}
  up=[ux*Math.cos(a)-uy*Math.sin(a),ux*Math.sin(a)+uy*Math.cos(a),uz];tiltAt=performance.now()}
 function lean(){const u=up,n=level;if(!u||!n)return[0,0];
  // rotate u by the shortest turn that takes n to [0,0,1]
  const c=n[2],vx=n[1],vy=-n[0],k=1/(1+Math.max(c,-.99)),d=vx*u[0]+vy*u[1];
  const x=u[0]*c+vy*u[2]+vx*d*k,y=u[1]*c-vx*u[2]+vy*d*k,z=u[2]*c+vx*u[1]-vy*u[0];
  return[Math.atan2(-y,z)/D,Math.atan2(-x,z)/D]}          // [forward, right] in degrees
+// how far the phone has turned about the vertical since the thumb went down, in degrees, right is positive. Tilting alone gives about 0
+function twist(){if(!rot||!rot0)return 0;const m=(i,j)=>rot[i][0]*rot0[j][0]+rot[i][1]*rot0[j][1]+rot[i][2]*rot0[j][2];return-Math.atan2(m(1,0)-m(0,1),m(0,0)+m(1,1))/D}
+const turnCurve=(d,roll)=>{const a=Math.abs(d)-12-Math.min(12,Math.abs(roll)*.5);return a<0?0:Math.sign(d)*Math.min(1,a/28)}; // a rolled wrist also twists a little, so ask for more
 const curve=d=>{const a=Math.abs(d);return a<3?0:Math.sign(d)*Math.min(1,(a-3)/25)};
 const hasTilt=()=>performance.now()-tiltAt<1000;
 {const P=$('pad');const off=e=>{if(e&&e.pointerId!==padId)return;padId=null;drag=[0,0];P.classList.remove('held')};
- P.addEventListener('pointerdown',e=>{if(padId!==null)return;padId=e.pointerId;P.setPointerCapture(padId);p0=[e.clientX,e.clientY];P.classList.add('held');if(!level&&up)level=up;navigator.vibrate?.(15)});
+ P.addEventListener('pointerdown',e=>{if(padId!==null)return;padId=e.pointerId;P.setPointerCapture(padId);p0=[e.clientX,e.clientY];P.classList.add('held');if(!level&&up)level=up;rot0=rot;navigator.vibrate?.(15)});
  P.addEventListener('pointermove',e=>{if(e.pointerId===padId)drag=[clamp((p0[1]-e.clientY)/70,-1,1),clamp((e.clientX-p0[0])/70,-1,1)]});
  for(const t of['pointerup','pointercancel','lostpointercapture'])P.addEventListener(t,off);
- document.addEventListener('visibilitychange',()=>{if(document.hidden){padId=null;drag=[0,0];local.y=0;P.classList.remove('held')}})}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){padId=null;drag=[0,0];btnY=0;P.classList.remove('held')}})}
+const showTwist=()=>{$('tw').textContent=twistOn?'Twist on':'Twist off';$('tw').setAttribute('aria-pressed',twistOn);$('tw').style.opacity=twistOn?1:.6};showTwist();
+$('tw').onclick=()=>{twistOn=!twistOn;store.set('drone.twist',twistOn?'on':'off');showTwist()};
 $('rlevel').onclick=()=>{level=up;$('rlevel').textContent=up?'Level set':'No tilt';setTimeout(()=>$('rlevel').textContent='Set level',1200)};
 let padWas='';
 function readPad(){const t=hasTilt(),[f,r]=t?lean():[0,0],v=t?[curve(f),curve(r)]:drag;local.on=padId!==null;local.p=local.on?v[0]:0;local.r=local.on?v[1]:0;
+ const tw=t&&twistOn&&local.on?twist():0;local.y=btnY||+turnCurve(tw,r).toFixed(3);$('mark').style.transform=`rotate(${clamp(tw,-90,90)}deg)`;$('mark').classList.toggle('on',!btnY&&!!local.y);
  const w=$('ring').clientWidth/2-17,dx=clamp(t?r/28:drag[1],-1,1),dy=clamp(t?-f/28:-drag[0],-1,1),q=Math.max(1,Math.hypot(dx,dy));$('dot').style.transform=`translate(${dx/q*w}px,${dy/q*w}px)`;
- const s=t?'Hold here and tilt':'Hold here and drag';if(s!==padWas)$('padt').textContent=padWas=s}
+ const s=t?(twistOn&&rot?'Hold here. Tilt to move, twist to turn':'Hold here and tilt'):'Hold here and drag';if(s!==padWas)$('padt').textContent=padWas=s}
 
 /* ---------- link between phone and computer ---------- */
 const allowed=new Set();let ctl=null,ctlSeq=-1,ctlAt=0,ctlHn=null,ctlCn=null,asking=null;
